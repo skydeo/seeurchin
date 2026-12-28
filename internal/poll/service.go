@@ -470,7 +470,8 @@ func (s *Service) addNomination(ctx context.Context, p *Poll, participant *Parti
 		}
 	}
 	n := &Nomination{PollID: p.ID, JellyfinItemID: key, Snapshot: snap}
-	return s.repo.AddNomination(ctx, n, participant.ID)
+	added, err := s.repo.AddNomination(ctx, n, participant.ID)
+	return added, closedConflict(err)
 }
 
 // alreadyNominated reports whether participantID is a nominator of the item.
@@ -493,7 +494,7 @@ func (s *Service) WithdrawNomination(ctx context.Context, p *Poll, participant *
 	if p.Status != StatusRound1 {
 		return errConflict("nominations are closed")
 	}
-	return s.repo.WithdrawNomination(ctx, p.ID, nominationID, participant.ID)
+	return closedConflict(s.repo.WithdrawNomination(ctx, p.ID, nominationID, participant.ID))
 }
 
 // Advance moves the poll to the next stage at the host's request (this also
@@ -785,11 +786,7 @@ func (s *Service) CastVotes(ctx context.Context, p *Poll, participant *Participa
 		}
 		votes = append(votes, Vote{NominationID: nomID, Value: value})
 	}
-	err = s.repo.ReplaceVotes(ctx, p.ID, participant.ID, votes)
-	if errors.Is(err, ErrVotingClosed) {
-		return errConflict("voting is not open") // closed since p was loaded
-	}
-	return err
+	return closedConflict(s.repo.ReplaceVotes(ctx, p.ID, participant.ID, votes))
 }
 
 // Results tallies the poll. nominations is returned alongside so callers can
@@ -876,6 +873,18 @@ func (s *Service) BreakTie(ctx context.Context, p *Poll, participant *Participan
 	}
 	p.WinnerNominationID = winner
 	return p, nil
+}
+
+// closedConflict turns the repository's "round is over" errors (the poll advanced
+// after the caller loaded it) into the same conflicts the up-front checks return.
+func closedConflict(err error) error {
+	switch {
+	case errors.Is(err, ErrNominationsClosed):
+		return errConflict("nominations are closed")
+	case errors.Is(err, ErrVotingClosed):
+		return errConflict("voting is not open")
+	}
+	return err
 }
 
 func scopeAllows(scope LibraryScope, itemType string) bool {

@@ -58,9 +58,10 @@ type Repository interface {
 	// AddNomination records nominatorID's nomination of an item. If the item is
 	// already nominated in the poll it adds the nominator to the existing
 	// nomination; otherwise it creates one. The effective nomination is returned.
+	// Returns ErrNominationsClosed if the poll is not in round 1 at that moment.
 	AddNomination(ctx context.Context, n *Nomination, nominatorID string) (*Nomination, error)
 	// WithdrawNomination removes participantID as a nominator; if none remain the
-	// nomination is deleted.
+	// nomination is deleted. Returns ErrNominationsClosed like AddNomination.
 	WithdrawNomination(ctx context.Context, pollID, nominationID, participantID string) error
 	ListNominations(ctx context.Context, pollID string) ([]Nomination, error)
 	CountNominationsByParticipant(ctx context.Context, pollID, participantID string) (int, error)

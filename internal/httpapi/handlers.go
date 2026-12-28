@@ -547,8 +547,12 @@ func (s *Server) handleRequestWinner(w http.ResponseWriter, r *http.Request) {
 }
 
 // requestWriteIn submits a Seerr request for a write-in nomination, recording the
-// outcome so it fires at most once. Returns the resulting status.
+// outcome so it fires at most once. Returns the resulting status. The lock spans
+// the Seerr call so an overlapping request waits and then finds the record; like
+// the SSE hub, this relies on running as a single process.
 func (s *Server) requestWriteIn(ctx context.Context, p *poll.Poll, n *poll.Nomination) (string, error) {
+	s.requestMu.Lock()
+	defer s.requestMu.Unlock()
 	existing, err := s.repo.GetSeerrRequest(ctx, p.ID, n.ID)
 	if err != nil {
 		return "", err

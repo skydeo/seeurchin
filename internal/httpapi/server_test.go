@@ -10,7 +10,10 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/enderu/seeurchin/internal/auth"
 	"github.com/enderu/seeurchin/internal/config"
@@ -423,5 +426,53 @@ func TestEmptyCollectionsSerializeAsArrays(t *testing.T) {
 	raw, _ := io.ReadAll(resp.Body)
 	if !bytes.Contains(raw, []byte(`"nominations":[]`)) {
 		t.Fatalf("nominations should serialize as [] not null; got: %s", raw)
+	}
+}
+
+func TestConcurrentWinnerRequestsFireOnce(t *testing.T) {
+	var requests atomic.Int32
+	seerrMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/request" {
+			requests.Add(1)
+			time.Sleep(50 * time.Millisecond) // hold the window open for the others
+			_, _ = io.WriteString(w, `{"status":1}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":550,"title":"Fight Club","releaseDate":"1999-10-15"}`)
+	}))
+	defer seerrMock.Close()
+	ts := newTestServerWithSeerr(t, config.SeerrConfig{URL: seerrMock.URL, APIKey: "k", MovieProfileID: -1, TVProfileID: -1, ServerID: -1, RequestUserID: -1}, seerr.New(seerrMock.URL, "k"))
+	host := newClient(t)
+
+	var v pollView
+	do(t, host, http.MethodPost, ts.URL+"/api/polls", map[string]any{
+		"title": "Race", "host_name": "Alice", "library_scope": "movie",
+		"voting_method": "approval", "allow_guests": true, "allow_writeins": true,
+	}, &v)
+	do(t, host, http.MethodPost, ts.URL+"/api/polls/"+v.Code+"/nominations", map[string]any{"tmdb_id": 550, "media_type": "movie"}, &v)
+	url := ts.URL + "/api/polls/" + v.Code + "/request/" + nomIDByItem(v, "seerr:movie:550")
+
+	var wg sync.WaitGroup
+	codes := make([]int, 5)
+	for i := range codes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, err := host.Post(url, "application/json", nil)
+			if err != nil {
+				return // leaves codes[i] at 0, reported below
+			}
+			_ = resp.Body.Close()
+			codes[i] = resp.StatusCode
+		}()
+	}
+	wg.Wait()
+	for _, c := range codes {
+		if c != http.StatusOK {
+			t.Fatalf("statuses = %v, want all 200", codes)
+		}
+	}
+	if n := requests.Load(); n != 1 {
+		t.Fatalf("Seerr got %d requests, want 1", n)
 	}
 }

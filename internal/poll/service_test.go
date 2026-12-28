@@ -434,3 +434,35 @@ func TestNominationCapCountsOtherPeoplesTitles(t *testing.T) {
 	}
 	nominate(t, svc, p, guest, "b") // re-affirming your own is still fine
 }
+
+// The library lookup takes time, so round 1 can end between loading the poll and
+// saving the nomination. Late changes must not alter the ballot.
+func TestNominationsWithStalePollAfterAdvance(t *testing.T) {
+	svc, st := newSvc(t)
+	ctx := context.Background()
+	p, host, err := svc.CreatePoll(ctx, baseInput())
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	nominate(t, svc, p, host, "a", "b")
+	stale := *p
+	if _, err := svc.Advance(ctx, p, host); err != nil {
+		t.Fatalf("open voting: %v", err)
+	}
+	before, _ := st.ListNominations(ctx, p.ID)
+
+	wantConflict := func(what string, err error) {
+		t.Helper()
+		var pe *poll.Error
+		if !errors.As(err, &pe) || pe.Code != 409 {
+			t.Fatalf("%s error = %v, want a 409", what, err)
+		}
+	}
+	_, err = svc.SubmitNomination(ctx, &stale, host, "c")
+	wantConflict("late nomination", err)
+	wantConflict("late withdrawal", svc.WithdrawNomination(ctx, &stale, host, before[0].ID))
+
+	if after, _ := st.ListNominations(ctx, p.ID); len(after) != 2 {
+		t.Fatalf("ballot changed after voting opened: %+v", after)
+	}
+}
