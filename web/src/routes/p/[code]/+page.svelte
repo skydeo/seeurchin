@@ -35,6 +35,8 @@
 		refresh(c);
 		const es = api.events(c);
 		es.addEventListener('update', () => refresh(c));
+		// Sent on every (re)connect: catch up on anything missed while offline.
+		es.addEventListener('ready', () => refresh(c));
 		return () => es.close();
 	});
 </script>
