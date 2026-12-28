@@ -221,7 +221,7 @@ func (s *Service) advanceCore(ctx context.Context, p *Poll, auto bool) (*Poll, e
         if dec, ok := voting.Decider(p.VotingMethod); ok {
             // AutoDecider: draw + freeze a winner, close immediately.
             winner, err := dec.Decide(p.VotingConfig, idsOf(noms))
-            // ...CompareAndSetStatus(round1 → closed); SetPollWinner(winner)...
+            // ...CloseRound1(winner): close + freeze the winner in one UPDATE...
             return p, nil
         }
         // Normal path: round1 → round2, arm the voting clock if "quick".

@@ -172,7 +172,21 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusForbidden, errResp{"incorrect passcode"})
 		return
 	}
-	me, err := s.svc.JoinAsGuest(r.Context(), p, req.DisplayName)
+	// Guests-off polls admit anyone signed in with Jellyfin. Polls open to guests
+	// stay anonymous even for signed-in visitors.
+	name, jellyfinUserID := req.DisplayName, ""
+	if !p.AllowGuests && s.cfg.EnableUserLogin {
+		id, ok := s.currentUser(r)
+		if !ok {
+			s.writeJSON(w, http.StatusUnauthorized, errResp{"sign in with Jellyfin to join this poll"})
+			return
+		}
+		jellyfinUserID = id.UserID
+		if strings.TrimSpace(name) == "" {
+			name = id.Name
+		}
+	}
+	me, err := s.svc.Join(r.Context(), p, name, jellyfinUserID)
 	if err != nil {
 		s.writeErr(w, err)
 		return

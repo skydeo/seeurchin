@@ -644,7 +644,10 @@
 			<section>
 				<h3 class="settings-title">Who can join</h3>
 				<div class="settings">
-					{@render toggle(allowGuests, 'Guests with the link', 'No account needed', () => (allowGuests = !allowGuests))}
+					<!-- Without Jellyfin login, turning guests off would lock everyone out. -->
+					{#if userLoginEnabled}
+						{@render toggle(allowGuests, 'Guests with the link', allowGuests ? 'No account needed' : 'Jellyfin sign-in required', () => (allowGuests = !allowGuests))}
+					{/if}
 					{#if allowGuests}
 						<div class="settings-row">
 							<label for="passcode" class="lbl">Passcode</label>

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -334,9 +335,10 @@ func (r SubmissionRules) MinToSubmit() int {
 	return r.Min
 }
 
-// JoinAsGuest creates a guest participant for the poll and returns it with a
-// fresh session token.
-func (s *Service) JoinAsGuest(ctx context.Context, p *Poll, displayName string) (*Participant, error) {
+// Join creates a participant for the poll and returns it with a fresh session
+// token. jellyfinUserID is the caller's signed-in account ("" for a guest); a
+// poll with guests turned off requires one.
+func (s *Service) Join(ctx context.Context, p *Poll, displayName, jellyfinUserID string) (*Participant, error) {
 	name := strings.TrimSpace(displayName)
 	if name == "" {
 		return nil, errBad("a display name is required")
@@ -344,18 +346,19 @@ func (s *Service) JoinAsGuest(ctx context.Context, p *Poll, displayName string) 
 	if len(name) > 40 {
 		name = name[:40]
 	}
-	if !p.AllowGuests {
+	if !p.AllowGuests && jellyfinUserID == "" {
 		return nil, errForbid("this poll does not allow guests")
 	}
 	if p.Status == StatusClosed {
 		return nil, errConflict("this poll has ended")
 	}
 	part := &Participant{
-		ID:           NewID(),
-		PollID:       p.ID,
-		DisplayName:  name,
-		SessionToken: NewID(),
-		Role:         RoleParticipant,
+		ID:             NewID(),
+		PollID:         p.ID,
+		DisplayName:    name,
+		SessionToken:   NewID(),
+		JellyfinUserID: jellyfinUserID,
+		Role:           RoleParticipant,
 	}
 	if err := s.repo.CreateParticipant(ctx, part); err != nil {
 		return nil, err
@@ -454,10 +457,10 @@ func (s *Service) addNomination(ctx context.Context, p *Poll, participant *Parti
 		if err != nil {
 			return nil, err
 		}
-		// Allow re-affirming an existing nomination; only block brand-new ones
-		// once at the cap.
+		// Re-affirming your own nomination is a no-op, so allow it at the cap.
+		// Backing someone else's title counts toward the cap like a new one.
 		if count >= max {
-			already, err := s.alreadyNominated(ctx, p.ID, key)
+			already, err := s.alreadyNominated(ctx, p.ID, participant.ID, key)
 			if err != nil {
 				return nil, err
 			}
@@ -470,14 +473,15 @@ func (s *Service) addNomination(ctx context.Context, p *Poll, participant *Parti
 	return s.repo.AddNomination(ctx, n, participant.ID)
 }
 
-func (s *Service) alreadyNominated(ctx context.Context, pollID, itemID string) (bool, error) {
+// alreadyNominated reports whether participantID is a nominator of the item.
+func (s *Service) alreadyNominated(ctx context.Context, pollID, participantID, itemID string) (bool, error) {
 	noms, err := s.repo.ListNominations(ctx, pollID)
 	if err != nil {
 		return false, err
 	}
 	for _, n := range noms {
 		if n.JellyfinItemID == itemID {
-			return true, nil
+			return slices.Contains(n.Nominators, participantID), nil
 		}
 	}
 	return false, nil
@@ -531,15 +535,12 @@ func (s *Service) advanceCore(ctx context.Context, p *Poll, auto bool) (*Poll, e
 			if err != nil {
 				return nil, errBad("%v", err)
 			}
-			ok, err := s.repo.CompareAndSetStatus(ctx, p.ID, StatusRound1, StatusClosed)
+			ok, err := s.repo.CloseRound1(ctx, p.ID, winner)
 			if err != nil {
 				return nil, err
 			}
 			if !ok {
 				return s.repo.GetPollByID(ctx, p.ID) // already advanced concurrently
-			}
-			if err := s.repo.SetPollWinner(ctx, p.ID, winner); err != nil {
-				return nil, err
 			}
 			p.WinnerNominationID = winner
 			p.Status = StatusClosed
@@ -582,7 +583,11 @@ func (s *Service) advanceCore(ctx context.Context, p *Poll, auto bool) (*Poll, e
 // resolveSparseRound1 closes a round 1 that has too few nominations to vote on:
 // exactly one nomination is crowned the winner, zero closes empty.
 func (s *Service) resolveSparseRound1(ctx context.Context, p *Poll, noms []Nomination) (*Poll, error) {
-	ok, err := s.repo.CompareAndSetStatus(ctx, p.ID, StatusRound1, StatusClosed)
+	winner := ""
+	if len(noms) == 1 {
+		winner = noms[0].ID
+	}
+	ok, err := s.repo.CloseRound1(ctx, p.ID, winner)
 	if err != nil {
 		return nil, err
 	}
@@ -590,12 +595,7 @@ func (s *Service) resolveSparseRound1(ctx context.Context, p *Poll, noms []Nomin
 		return s.repo.GetPollByID(ctx, p.ID)
 	}
 	p.Status = StatusClosed
-	if len(noms) == 1 {
-		if err := s.repo.SetPollWinner(ctx, p.ID, noms[0].ID); err != nil {
-			return nil, err
-		}
-		p.WinnerNominationID = noms[0].ID
-	}
+	p.WinnerNominationID = winner
 	return p, nil
 }
 
@@ -785,7 +785,11 @@ func (s *Service) CastVotes(ctx context.Context, p *Poll, participant *Participa
 		}
 		votes = append(votes, Vote{NominationID: nomID, Value: value})
 	}
-	return s.repo.ReplaceVotes(ctx, p.ID, participant.ID, votes)
+	err = s.repo.ReplaceVotes(ctx, p.ID, participant.ID, votes)
+	if errors.Is(err, ErrVotingClosed) {
+		return errConflict("voting is not open") // closed since p was loaded
+	}
+	return err
 }
 
 // Results tallies the poll. nominations is returned alongside so callers can

@@ -14,6 +14,10 @@ import (
 // ErrNotFound is returned by Repository methods when an entity does not exist.
 var ErrNotFound = errors.New("poll: not found")
 
+// ErrVotingClosed is returned by Repository.ReplaceVotes when the poll is not in
+// round 2 at the moment the ballot is written.
+var ErrVotingClosed = errors.New("poll: voting is not open")
+
 // Status is a point in a poll's lifecycle.
 type Status string
 

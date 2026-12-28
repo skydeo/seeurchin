@@ -72,6 +72,7 @@ func TestAllPollCounts(t *testing.T) {
 	if _, err := s.AddNomination(ctx, &poll.Nomination{PollID: p.ID, JellyfinItemID: "m1"}, g2.ID); err != nil {
 		t.Fatalf("AddNomination (merge): %v", err)
 	}
+	openVoting(t, s, p.ID)
 	for _, g := range []*poll.Participant{g1, g2} {
 		if err := s.ReplaceVotes(ctx, p.ID, g.ID, []poll.Vote{{NominationID: got.ID, Value: 1}}); err != nil {
 			t.Fatalf("ReplaceVotes: %v", err)
@@ -130,6 +131,7 @@ func TestDeletePollCascades(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddNomination: %v", err)
 	}
+	openVoting(t, s, p.ID)
 	if err := s.ReplaceVotes(ctx, p.ID, g.ID, []poll.Vote{{NominationID: nom.ID, Value: 1}}); err != nil {
 		t.Fatalf("ReplaceVotes: %v", err)
 	}
