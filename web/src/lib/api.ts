@@ -28,7 +28,10 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 export const api = {
 	methods: () => req<VotingMethod[]>('GET', '/api/methods'),
 	features: () =>
-		req<{ seerr: boolean; admin: boolean; user_login: boolean }>('GET', '/api/features'),
+		req<{ seerr: boolean; admin: boolean; user_login: boolean; max_poll_days: number }>(
+			'GET',
+			'/api/features'
+		),
 	genres: (scope: string) =>
 		req<{ genres: string[] }>('GET', `/api/genres?scope=${encodeURIComponent(scope)}`),
 	searchExternal: (code: string, q: string) =>

@@ -445,6 +445,28 @@ func (s *Store) CloseRound1(ctx context.Context, id, winnerID string) (bool, err
 	return n > 0, err
 }
 
+func (s *Store) CloseOpenPollsBefore(ctx context.Context, cutoff time.Time) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		UPDATE polls SET status = ?, closed_at = ?
+		WHERE status IN (?, ?) AND created_at < ?
+		RETURNING id`,
+		string(poll.StatusClosed), nowText(), string(poll.StatusRound1), string(poll.StatusRound2),
+		cutoff.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func (s *Store) SetPollWinnerIfUnset(ctx context.Context, id, nominationID string) (bool, error) {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE polls SET winner_nomination_id = ?, decided_at = ? WHERE id = ? AND winner_nomination_id = ''`,

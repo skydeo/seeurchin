@@ -52,6 +52,10 @@ type Service struct {
 	repo    Repository
 	items   ItemResolver
 	codeLen int
+	// MaxAge caps how long a poll may stay open, counted from creation. Timers
+	// can't be set past it and CloseExpired closes whatever is still open. Zero
+	// means no cap.
+	MaxAge time.Duration
 }
 
 // NewService constructs a Service. codeLen <= 0 uses the default code length.
@@ -165,7 +169,11 @@ func (s *Service) CreatePoll(ctx context.Context, in CreatePollInput) (*Poll, *P
 		AutoRequestWinner: in.AutoRequestWinner,
 		PasscodeHash:      in.PasscodeHash,
 	}
-	if err := applyDeadlineConfig(p, in, time.Now()); err != nil {
+	now := time.Now()
+	if err := applyDeadlineConfig(p, in, now); err != nil {
+		return nil, nil, err
+	}
+	if err := s.checkMaxAge(p, now); err != nil {
 		return nil, nil, err
 	}
 
@@ -239,6 +247,36 @@ func applyDeadlineConfig(p *Poll, in CreatePollInput, now time.Time) error {
 	default:
 		return errBad("invalid deadline mode %q", in.DeadlineMode)
 	}
+}
+
+// checkMaxAge rejects a new poll whose timers would outlast MaxAge.
+func (s *Service) checkMaxAge(p *Poll, now time.Time) error {
+	if s.MaxAge <= 0 {
+		return nil
+	}
+	limit := now.Add(s.MaxAge)
+	quickEnd := now.Add(time.Duration(p.Round1DurationSec+p.Round2DurationSec) * time.Second)
+	if quickEnd.After(limit) ||
+		(p.Round1ClosesAt != nil && p.Round1ClosesAt.After(limit)) ||
+		(p.Round2ClosesAt != nil && p.Round2ClosesAt.After(limit)) {
+		return s.errTooLong()
+	}
+	return nil
+}
+
+func (s *Service) errTooLong() *Error {
+	return errBad("polls can stay open for at most %d days", int(s.MaxAge.Hours()/24))
+}
+
+// capClosesAt limits a round's close time to the poll's maximum age, so the
+// countdown never promises more time than CloseExpired will allow.
+func (s *Service) capClosesAt(p *Poll, t time.Time) *time.Time {
+	if s.MaxAge > 0 {
+		if limit := p.CreatedAt.Add(s.MaxAge); t.After(limit) {
+			t = limit
+		}
+	}
+	return &t
 }
 
 func validateDuration(round string, sec int) error {
@@ -560,7 +598,7 @@ func (s *Service) advanceCore(ctx context.Context, p *Poll, auto bool) (*Poll, e
 		p.TimerPausedSec = 0
 		if p.DeadlineMode == DeadlineQuick && p.Round2DurationSec > 0 {
 			t := time.Now().Add(time.Duration(p.Round2DurationSec) * time.Second)
-			p.Round2ClosesAt = &t
+			p.Round2ClosesAt = s.capClosesAt(p, t)
 		}
 		if err := s.repo.UpdatePollTimers(ctx, p); err != nil {
 			return nil, err
@@ -614,13 +652,13 @@ func (s *Service) StartTimer(ctx context.Context, p *Poll, participant *Particip
 	switch {
 	case p.TimerPausedSec > 0: // resume
 		t := now.Add(time.Duration(p.TimerPausedSec) * time.Second)
-		p.setActiveClosesAt(&t)
+		p.setActiveClosesAt(s.capClosesAt(p, t))
 		p.TimerPausedSec = 0
 	case p.activeClosesAt() != nil:
 		return nil, errConflict("the timer is already running")
 	case p.activeDurationSec() > 0: // armed → start
 		t := now.Add(time.Duration(p.activeDurationSec()) * time.Second)
-		p.setActiveClosesAt(&t)
+		p.setActiveClosesAt(s.capClosesAt(p, t))
 	default:
 		return nil, errConflict("this round has no timer to start")
 	}
@@ -660,6 +698,18 @@ func (s *Service) ExtendTimer(ctx context.Context, p *Poll, participant *Partici
 	}
 	if addSec < 1 || addSec > maxTimerSec {
 		return nil, errBad("invalid amount of time to add")
+	}
+	if s.MaxAge > 0 {
+		// When the round would end with the extra time, if it (re)started now.
+		end := time.Now().Add(time.Duration(p.activeDurationSec()) * time.Second)
+		if p.TimerPausedSec > 0 {
+			end = time.Now().Add(time.Duration(p.TimerPausedSec) * time.Second)
+		} else if t := p.activeClosesAt(); t != nil {
+			end = *t
+		}
+		if end.Add(time.Duration(addSec) * time.Second).After(p.CreatedAt.Add(s.MaxAge)) {
+			return nil, s.errTooLong()
+		}
 	}
 	switch {
 	case p.TimerPausedSec > 0:
@@ -704,6 +754,16 @@ func (s *Service) SweepDueTimers(ctx context.Context, now time.Time) ([]*Poll, e
 		changed = append(changed, updated)
 	}
 	return changed, nil
+}
+
+// CloseExpired closes every poll still open after MaxAge, returning their IDs.
+// Polls close as they stand: votes already cast are tallied, but no round is
+// advanced and no winner is drawn, since nobody was there to finish the poll.
+func (s *Service) CloseExpired(ctx context.Context, now time.Time) ([]string, error) {
+	if s.MaxAge <= 0 {
+		return nil, nil
+	}
+	return s.repo.CloseOpenPollsBefore(ctx, now.Add(-s.MaxAge))
 }
 
 // ListHistory returns every poll (newest first) with its aggregate counts, for

@@ -31,6 +31,8 @@ func (s *Server) handleFeatures(w http.ResponseWriter, _ *http.Request) {
 		"seerr":      s.seerrEnabled(),
 		"admin":      s.cfg.AdminEnabled(),
 		"user_login": s.cfg.EnableUserLogin,
+		// Longest a poll may stay open, in days; 0 = no limit.
+		"max_poll_days": s.cfg.MaxPollDays,
 	})
 }
 

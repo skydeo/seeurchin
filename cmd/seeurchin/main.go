@@ -71,6 +71,10 @@ func main() {
 	}
 
 	svc := poll.NewService(st, itemResolver{jf}, 0)
+	svc.MaxAge = time.Duration(cfg.MaxPollDays) * 24 * time.Hour
+	if cfg.MaxPollDays > 0 {
+		log.Printf("poll limit: closing polls still open after %d days", cfg.MaxPollDays)
+	}
 	sessions := auth.NewSessions(cfg.SessionSecret)
 	hub := httpapi.NewHub()
 	srv := httpapi.NewServer(cfg, svc, st, jf, sr, sessions, hub)
@@ -81,8 +85,8 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	// Background sweeper: advances polls whose round timers have run out. Runs
-	// once per process (the SSE hub isn't multi-instance safe).
+	// Background sweeper: advances polls whose round timers have run out and
+	// closes polls past the maximum age. Runs once per process (the SSE hub isn't multi-instance safe).
 	sweepCtx, stopSweeper := context.WithCancel(context.Background())
 	defer stopSweeper()
 	go srv.RunTimerSweeper(sweepCtx, time.Second)

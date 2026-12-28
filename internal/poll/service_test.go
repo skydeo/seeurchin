@@ -466,3 +466,122 @@ func TestNominationsWithStalePollAfterAdvance(t *testing.T) {
 		t.Fatalf("ballot changed after voting opened: %+v", after)
 	}
 }
+
+func TestMaxAgeLimitsTimers(t *testing.T) {
+	svc, _ := newSvc(t)
+	svc.MaxAge = 7 * 24 * time.Hour
+	ctx := context.Background()
+	at := func(d time.Duration) *time.Time { v := time.Now().Add(d); return &v }
+	const day = 24 * time.Hour
+
+	cases := map[string]struct {
+		set func(*poll.CreatePollInput)
+		ok  bool
+	}{
+		"scheduled inside": {func(in *poll.CreatePollInput) {
+			in.DeadlineMode, in.Round1ClosesAt, in.Round2ClosesAt = poll.DeadlineScheduled, at(3*day), at(6*day)
+		}, true},
+		"scheduled past": {func(in *poll.CreatePollInput) {
+			in.DeadlineMode, in.Round1ClosesAt, in.Round2ClosesAt = poll.DeadlineScheduled, at(3*day), at(8*day)
+		}, false},
+		"quick rounds add up past": {func(in *poll.CreatePollInput) {
+			in.DeadlineMode, in.Round1DurationSec, in.Round2DurationSec = poll.DeadlineQuick, 4*86400, 4*86400
+		}, false},
+	}
+	for name, c := range cases {
+		in := baseInput()
+		c.set(&in)
+		if _, _, err := svc.CreatePoll(ctx, in); (err == nil) != c.ok {
+			t.Errorf("%s: err = %v, want ok=%v", name, err, c.ok)
+		}
+	}
+
+	in := baseInput()
+	in.DeadlineMode, in.Round1ClosesAt = poll.DeadlineScheduled, at(6*day+12*time.Hour)
+	p, host, err := svc.CreatePoll(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ExtendTimer(ctx, p, host, 3600); err != nil {
+		t.Fatalf("extend within the limit: %v", err)
+	}
+	if _, err := svc.ExtendTimer(ctx, p, host, 86400); err == nil {
+		t.Fatal("extending past the limit should fail")
+	}
+}
+
+func TestStartTimerStopsAtMaxAge(t *testing.T) {
+	svc, _ := newSvc(t)
+	svc.MaxAge = 7 * 24 * time.Hour
+	ctx := context.Background()
+	in := baseInput()
+	in.DeadlineMode, in.Round1DurationSec = poll.DeadlineQuick, 3600
+	p, host, err := svc.CreatePoll(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.CreatedAt = time.Now().Add(-svc.MaxAge + time.Minute) // a minute left
+	if _, err := svc.StartTimer(ctx, p, host); err != nil {
+		t.Fatal(err)
+	}
+	near(t, "capped timer", int(time.Until(*p.Round1ClosesAt).Seconds()), 60, 3)
+}
+
+func TestCloseExpired(t *testing.T) {
+	svc, st := newSvc(t)
+	ctx := context.Background()
+	nominating, h1, err := svc.CreatePoll(ctx, baseInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	nominate(t, svc, nominating, h1, "a")
+	voting, h2, err := svc.CreatePoll(ctx, baseInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	nominate(t, svc, voting, h2, "a", "b")
+	if _, err := svc.Advance(ctx, voting, h2); err != nil {
+		t.Fatal(err)
+	}
+	noms, _ := st.ListNominations(ctx, voting.ID)
+	if err := svc.CastVotes(ctx, voting, h2, map[string]int{noms[1].ID: 1}); err != nil {
+		t.Fatal(err)
+	}
+
+	expire := func(after time.Duration) int {
+		t.Helper()
+		ids, err := svc.CloseExpired(ctx, time.Now().Add(after))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(ids)
+	}
+	const day = 24 * time.Hour
+	if n := expire(30 * day); n != 0 {
+		t.Fatalf("no limit set, but closed %d", n)
+	}
+	svc.MaxAge = 7 * day
+	if n := expire(6 * day); n != 0 {
+		t.Fatalf("closed %d polls early", n)
+	}
+	if n := expire(8 * day); n != 2 {
+		t.Fatalf("closed %d polls, want 2", n)
+	}
+	if n := expire(8 * day); n != 0 {
+		t.Fatalf("closed %d polls twice", n)
+	}
+
+	for _, want := range []struct {
+		id      string
+		winners int
+	}{{nominating.ID, 0}, {voting.ID, 1}} { // votes cast still count
+		p, _ := st.GetPollByID(ctx, want.id)
+		if p.Status != poll.StatusClosed || p.ClosedAt == nil {
+			t.Fatalf("poll not closed: %+v", p)
+		}
+		res, _, err := svc.Results(ctx, p)
+		if err != nil || len(res.WinnerIDs) != want.winners {
+			t.Fatalf("winners = %v (err %v), want %d", res.WinnerIDs, err, want.winners)
+		}
+	}
+}
