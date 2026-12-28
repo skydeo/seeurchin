@@ -220,7 +220,9 @@ gating is split by what each action can do:
 
 - **Joining, nominating, and voting** are open to anyone with the share link —
   optionally narrowed by a **per-poll passcode** the host sets at creation (a
-  soft gate against random link-finders; it never touches your NAS).
+  soft gate against random link-finders; it never touches your NAS). With
+  Jellyfin login enabled, the host can instead turn guests off, so joining needs
+  an account on your server.
 - **Creating a poll** and **requesting a winning write-in** are the only actions
   that can reach Seerr and trigger a download. Set
   `SEEURCHIN_ENABLE_USER_LOGIN=true` to require a **Jellyfin login** for them, so
@@ -253,7 +255,7 @@ session cookie obtained from create or join.
 | `POST` | `/api/user/logout` | Clear the Jellyfin identity cookie. |
 | `POST` | `/api/polls` | Create a poll (creator becomes host). Requires Jellyfin login when enabled. Sets cookie. |
 | `GET` | `/api/polls/{code}` | Poll state, including your participation. |
-| `POST` | `/api/polls/{code}/join` | Join as a guest (`{display_name}`, plus `{passcode}` when the poll requires one); sets cookie. |
+| `POST` | `/api/polls/{code}/join` | Join (`{display_name}`, plus `{passcode}` when the poll requires one); sets cookie. A poll with `allow_guests: false` requires Jellyfin login. |
 | `GET` | `/api/polls/{code}/library?q=&type=&genre=` | Search/browse the library, optionally narrowed by type and genre (proxied). |
 | `GET` | `/api/polls/{code}/search-external?q=` | Search Seerr/TMDB for write-in titles (when enabled). |
 | `POST` | `/api/polls/{code}/nominations` | Nominate a library title (`{item_id}`) or a write-in (`{tmdb_id, media_type}`). |

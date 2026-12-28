@@ -2,6 +2,7 @@ package poll_test
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -262,7 +263,7 @@ func TestOnlyHostControlsTimer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	guest, err := svc.JoinAsGuest(ctx, p, "Bob")
+	guest, err := svc.Join(ctx, p, "Bob", "")
 	if err != nil {
 		t.Fatalf("join: %v", err)
 	}
@@ -319,7 +320,7 @@ func tiedClosedPoll(t *testing.T) (*poll.Service, *poll.Poll, *poll.Participant,
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	guest, err := svc.JoinAsGuest(ctx, p, "Bob")
+	guest, err := svc.Join(ctx, p, "Bob", "")
 	if err != nil {
 		t.Fatalf("join: %v", err)
 	}
@@ -383,5 +384,85 @@ func TestBreakTieWithoutTieConflicts(t *testing.T) {
 	p, _ = svc.Advance(ctx, p, host)
 	if _, err := svc.BreakTie(ctx, p, host); err == nil {
 		t.Fatal("a clear winner has no tie to break")
+	}
+}
+
+// A ballot checked against a poll loaded before it closed must not be recorded.
+func TestVoteWithStalePollAfterClose(t *testing.T) {
+	svc, st := newSvc(t)
+	ctx := context.Background()
+	p, host, err := svc.CreatePoll(ctx, baseInput())
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	nominate(t, svc, p, host, "a", "b")
+	if p, err = svc.Advance(ctx, p, host); err != nil {
+		t.Fatalf("open voting: %v", err)
+	}
+	stale := *p
+	if _, err := svc.Advance(ctx, p, host); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	noms, _ := st.ListNominations(ctx, p.ID)
+	err = svc.CastVotes(ctx, &stale, host, map[string]int{noms[0].ID: 1})
+	var pe *poll.Error
+	if !errors.As(err, &pe) || pe.Code != 409 {
+		t.Fatalf("late vote error = %v, want a 409", err)
+	}
+	if votes, _ := st.ListVotes(ctx, p.ID); len(votes) != 0 {
+		t.Fatalf("late vote was recorded: %+v", votes)
+	}
+}
+
+func TestNominationCapCountsOtherPeoplesTitles(t *testing.T) {
+	svc, _ := newSvc(t)
+	ctx := context.Background()
+	in := baseInput()
+	in.SubmissionRules = poll.SubmissionRules{Max: 1}
+	p, host, err := svc.CreatePoll(ctx, in)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	guest, err := svc.Join(ctx, p, "Bob", "")
+	if err != nil {
+		t.Fatalf("join: %v", err)
+	}
+	nominate(t, svc, p, host, "a")
+	nominate(t, svc, p, guest, "b")
+	if _, err := svc.SubmitNomination(ctx, p, guest, "a"); err == nil {
+		t.Fatal("backing someone else's title should count toward the cap")
+	}
+	nominate(t, svc, p, guest, "b") // re-affirming your own is still fine
+}
+
+// The library lookup takes time, so round 1 can end between loading the poll and
+// saving the nomination. Late changes must not alter the ballot.
+func TestNominationsWithStalePollAfterAdvance(t *testing.T) {
+	svc, st := newSvc(t)
+	ctx := context.Background()
+	p, host, err := svc.CreatePoll(ctx, baseInput())
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	nominate(t, svc, p, host, "a", "b")
+	stale := *p
+	if _, err := svc.Advance(ctx, p, host); err != nil {
+		t.Fatalf("open voting: %v", err)
+	}
+	before, _ := st.ListNominations(ctx, p.ID)
+
+	wantConflict := func(what string, err error) {
+		t.Helper()
+		var pe *poll.Error
+		if !errors.As(err, &pe) || pe.Code != 409 {
+			t.Fatalf("%s error = %v, want a 409", what, err)
+		}
+	}
+	_, err = svc.SubmitNomination(ctx, &stale, host, "c")
+	wantConflict("late nomination", err)
+	wantConflict("late withdrawal", svc.WithdrawNomination(ctx, &stale, host, before[0].ID))
+
+	if after, _ := st.ListNominations(ctx, p.ID); len(after) != 2 {
+		t.Fatalf("ballot changed after voting opened: %+v", after)
 	}
 }

@@ -172,7 +172,21 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusForbidden, errResp{"incorrect passcode"})
 		return
 	}
-	me, err := s.svc.JoinAsGuest(r.Context(), p, req.DisplayName)
+	// Guests-off polls admit anyone signed in with Jellyfin. Polls open to guests
+	// stay anonymous even for signed-in visitors.
+	name, jellyfinUserID := req.DisplayName, ""
+	if !p.AllowGuests && s.cfg.EnableUserLogin {
+		id, ok := s.currentUser(r)
+		if !ok {
+			s.writeJSON(w, http.StatusUnauthorized, errResp{"sign in with Jellyfin to join this poll"})
+			return
+		}
+		jellyfinUserID = id.UserID
+		if strings.TrimSpace(name) == "" {
+			name = id.Name
+		}
+	}
+	me, err := s.svc.Join(r.Context(), p, name, jellyfinUserID)
 	if err != nil {
 		s.writeErr(w, err)
 		return
@@ -533,8 +547,12 @@ func (s *Server) handleRequestWinner(w http.ResponseWriter, r *http.Request) {
 }
 
 // requestWriteIn submits a Seerr request for a write-in nomination, recording the
-// outcome so it fires at most once. Returns the resulting status.
+// outcome so it fires at most once. Returns the resulting status. The lock spans
+// the Seerr call so an overlapping request waits and then finds the record; like
+// the SSE hub, this relies on running as a single process.
 func (s *Server) requestWriteIn(ctx context.Context, p *poll.Poll, n *poll.Nomination) (string, error) {
+	s.requestMu.Lock()
+	defer s.requestMu.Unlock()
 	existing, err := s.repo.GetSeerrRequest(ctx, p.ID, n.ID)
 	if err != nil {
 		return "", err

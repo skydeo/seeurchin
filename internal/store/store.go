@@ -425,14 +425,24 @@ func (s *Store) ListActiveTimedPolls(ctx context.Context) ([]*poll.Poll, error) 
 	return out, rows.Err()
 }
 
-func (s *Store) SetPollWinner(ctx context.Context, id, nominationID string) error {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE polls SET winner_nomination_id = ?, decided_at = ? WHERE id = ?`,
-		nominationID, nowText(), id)
-	if err != nil {
-		return err
+// CloseRound1 closes a round-1 poll and freezes its winner in one statement, so
+// a crash can't leave a closed poll whose winner was never saved. decided_at is
+// stamped only when there is a winner.
+func (s *Store) CloseRound1(ctx context.Context, id, winnerID string) (bool, error) {
+	now := nowText()
+	var decidedAt any
+	if winnerID != "" {
+		decidedAt = now
 	}
-	return mustAffect(res)
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE polls SET status = ?, closed_at = ?, winner_nomination_id = ?, decided_at = ?
+		WHERE id = ? AND status = ?`,
+		string(poll.StatusClosed), now, winnerID, decidedAt, id, string(poll.StatusRound1))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 func (s *Store) SetPollWinnerIfUnset(ctx context.Context, id, nominationID string) (bool, error) {
@@ -610,6 +620,9 @@ func (s *Store) AddNomination(ctx context.Context, n *poll.Nomination, nominator
 	}
 	var effective *poll.Nomination
 	err = s.tx(ctx, func(tx *sql.Tx) error {
+		if err := requireStatus(ctx, tx, n.PollID, poll.StatusRound1, poll.ErrNominationsClosed); err != nil {
+			return err
+		}
 		var existingID string
 		row := tx.QueryRowContext(ctx, `SELECT id FROM nominations WHERE poll_id = ? AND jellyfin_item_id = ?`,
 			n.PollID, n.JellyfinItemID)
@@ -652,6 +665,9 @@ func (s *Store) AddNomination(ctx context.Context, n *poll.Nomination, nominator
 
 func (s *Store) WithdrawNomination(ctx context.Context, pollID, nominationID, participantID string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
+		if err := requireStatus(ctx, tx, pollID, poll.StatusRound1, poll.ErrNominationsClosed); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `
 			DELETE FROM nomination_nominators WHERE nomination_id = ? AND participant_id = ?`,
 			nominationID, participantID); err != nil {
@@ -733,6 +749,9 @@ func (s *Store) CountNominationsByParticipant(ctx context.Context, pollID, parti
 
 func (s *Store) ReplaceVotes(ctx context.Context, pollID, participantID string, votes []poll.Vote) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
+		if err := requireStatus(ctx, tx, pollID, poll.StatusRound2, poll.ErrVotingClosed); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM votes WHERE poll_id = ? AND participant_id = ?`,
 			pollID, participantID); err != nil {
 			return err
@@ -832,6 +851,24 @@ func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// requireStatus returns otherwise unless the poll is in want. Writes that are only
+// valid in one round call it inside their transaction, because the caller's copy
+// of the poll may predate an advance by the host or the timer sweeper.
+func requireStatus(ctx context.Context, tx *sql.Tx, pollID string, want poll.Status, otherwise error) error {
+	var status string
+	err := tx.QueryRowContext(ctx, `SELECT status FROM polls WHERE id = ?`, pollID).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return poll.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if poll.Status(status) != want {
+		return otherwise
+	}
+	return nil
 }
 
 func mustAffect(res sql.Result) error {

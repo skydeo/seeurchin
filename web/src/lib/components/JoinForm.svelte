@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { api } from '$lib/api';
-	import type { PollView } from '$lib/types';
+	import type { PollView, UserSession } from '$lib/types';
+	import JellyfinLogin from './JellyfinLogin.svelte';
 	import UrchinMark from './UrchinMark.svelte';
 
 	let {
@@ -13,6 +14,26 @@
 	let passcode = $state('');
 	let busy = $state(false);
 	let error = $state('');
+
+	// Guests-off polls need a Jellyfin sign-in before the name form.
+	let session = $state<UserSession | null>(null);
+	let sessionError = $state('');
+	const canJoin = $derived(poll.allow_guests || !!session?.authenticated);
+
+	function onSession(s: UserSession) {
+		session = s;
+		if (s.authenticated && !name.trim()) name = s.display_name;
+	}
+
+	$effect(() => {
+		if (poll.allow_guests) return;
+		api
+			.userSession()
+			.then(onSession)
+			.catch((err) => {
+				sessionError = err instanceof Error ? err.message : 'could not check your sign-in';
+			});
+	});
 
 	async function join(e: Event) {
 		e.preventDefault();
@@ -29,8 +50,15 @@
 	}
 </script>
 
+{#if !canJoin && session?.login_enabled}
+	<JellyfinLogin
+		heading="Sign in to join “{poll.title}”"
+		sub="The host limited this poll to people with a Jellyfin account."
+		onsuccess={onSession}
+	/>
+{:else if canJoin || session || sessionError}
 <div class="card mx-auto max-w-sm p-6">
-	{#if poll.allow_guests}
+	{#if canJoin}
 		<div class="mb-3.5 flex justify-center"><UrchinMark size={46} /></div>
 		<h2 class="text-center font-display text-2xl leading-tight font-bold text-ink [overflow-wrap:anywhere]">Join “{poll.title}”</h2>
 		<p class="mt-1.5 text-center text-[15px] font-semibold text-muted">Pick a name so others know who’s voting.</p>
@@ -56,11 +84,14 @@
 				{busy ? 'Joining…' : 'Join'}
 			</button>
 		</form>
+	{:else if sessionError}
+		<p class="text-sm font-semibold text-coral-ink">{sessionError}</p>
 	{:else}
 		<h2 class="font-title text-lg font-bold text-ink">This poll is closed to guests</h2>
 		<p class="mt-1.5 text-sm font-semibold text-muted">
-			The host disabled guest access, so you'll need an account to take part. (Account login is
-			coming soon.)
+			The host turned off guest access, and account sign-in isn’t set up on this server. Ask them
+			to start a new poll that allows guests.
 		</p>
 	{/if}
 </div>
+{/if}

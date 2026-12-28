@@ -26,9 +26,11 @@ type Repository interface {
 	// that has a close time set for its active round (i.e. a running timer). The
 	// caller decides which have actually expired.
 	ListActiveTimedPolls(ctx context.Context) ([]*Poll, error)
-	// SetPollWinner freezes the decided winner (for methods that decide without
-	// a voting round, e.g. random) and stamps decided_at.
-	SetPollWinner(ctx context.Context, id, nominationID string) error
+	// CloseRound1 atomically closes a round-1 poll and freezes its winner, for
+	// polls that end without a voting round (random, or too few nominations). An
+	// empty winnerID closes it with no winner. Reports false if the poll wasn't
+	// in round 1, like CompareAndSetStatus.
+	CloseRound1(ctx context.Context, id, winnerID string) (bool, error)
 	// SetPollWinnerIfUnset freezes a winner only if none is frozen yet,
 	// reporting whether it did — so two concurrent tie-breaks can't both win.
 	SetPollWinnerIfUnset(ctx context.Context, id, nominationID string) (bool, error)
@@ -56,14 +58,16 @@ type Repository interface {
 	// AddNomination records nominatorID's nomination of an item. If the item is
 	// already nominated in the poll it adds the nominator to the existing
 	// nomination; otherwise it creates one. The effective nomination is returned.
+	// Returns ErrNominationsClosed if the poll is not in round 1 at that moment.
 	AddNomination(ctx context.Context, n *Nomination, nominatorID string) (*Nomination, error)
 	// WithdrawNomination removes participantID as a nominator; if none remain the
-	// nomination is deleted.
+	// nomination is deleted. Returns ErrNominationsClosed like AddNomination.
 	WithdrawNomination(ctx context.Context, pollID, nominationID, participantID string) error
 	ListNominations(ctx context.Context, pollID string) ([]Nomination, error)
 	CountNominationsByParticipant(ctx context.Context, pollID, participantID string) (int, error)
 
-	// ReplaceVotes atomically replaces all of participantID's votes in the poll.
+	// ReplaceVotes atomically replaces all of participantID's votes in the poll,
+	// or returns ErrVotingClosed if the poll is not in round 2 at that moment.
 	ReplaceVotes(ctx context.Context, pollID, participantID string, votes []Vote) error
 	ListVotes(ctx context.Context, pollID string) ([]Vote, error)
 	CountVoters(ctx context.Context, pollID string) (int, error)

@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -33,6 +34,7 @@ type Server struct {
 	sessions     *auth.Sessions
 	hub          *Hub
 	loginLimiter *loginLimiter
+	requestMu    sync.Mutex // serializes requestWriteIn's check-then-request
 }
 
 // NewServer constructs a Server. sr may be nil, which disables write-in /

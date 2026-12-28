@@ -319,7 +319,7 @@ round 1:
 if dec, ok := voting.Decider(p.VotingMethod); ok {
     // This method decides without voting (random): draw + freeze a winner, close now.
     winner, err := dec.Decide(p.VotingConfig, ids)
-    // ...CompareAndSetStatus(round1 → closed); SetPollWinner(winner)...
+    // ...CloseRound1(winner): close + freeze the winner in one UPDATE...
 }
 ```
 

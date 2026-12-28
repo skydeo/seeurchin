@@ -193,6 +193,35 @@ func TestMigrationUpgradesOldDatabaseInPlace(t *testing.T) {
 	_ = s2.Close()
 }
 
+// openVoting moves a round-1 poll into round 2 so it accepts votes.
+func openVoting(t *testing.T, s *Store, pollID string) {
+	t.Helper()
+	if ok, err := s.CompareAndSetStatus(context.Background(), pollID, poll.StatusRound1, poll.StatusRound2); err != nil || !ok {
+		t.Fatalf("open voting: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestCloseRound1(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	p, _ := seedPoll(t, s)
+
+	if ok, err := s.CloseRound1(ctx, p.ID, "winner"); err != nil || !ok {
+		t.Fatalf("CloseRound1: ok=%v err=%v", ok, err)
+	}
+	// A second close loses the race and must not replace the winner.
+	if ok, err := s.CloseRound1(ctx, p.ID, "other"); err != nil || ok {
+		t.Fatalf("second CloseRound1: ok=%v err=%v, want false", ok, err)
+	}
+	got, err := s.GetPollByID(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != poll.StatusClosed || got.WinnerNominationID != "winner" || got.ClosedAt == nil || got.DecidedAt == nil {
+		t.Fatalf("poll not fully closed: %+v", got)
+	}
+}
+
 func TestReplaceVotes(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -202,7 +231,12 @@ func TestReplaceVotes(t *testing.T) {
 	if voted, _ := s.HasVoted(ctx, p.ID, host.ID); voted {
 		t.Fatal("should not have voted yet")
 	}
-	if err := s.ReplaceVotes(ctx, p.ID, host.ID, []poll.Vote{{NominationID: n.ID, Value: 2}}); err != nil {
+	ballot := []poll.Vote{{NominationID: n.ID, Value: 2}}
+	if err := s.ReplaceVotes(ctx, p.ID, host.ID, ballot); err != poll.ErrVotingClosed {
+		t.Fatalf("ReplaceVotes in round 1 = %v, want ErrVotingClosed", err)
+	}
+	openVoting(t, s, p.ID)
+	if err := s.ReplaceVotes(ctx, p.ID, host.ID, ballot); err != nil {
 		t.Fatalf("ReplaceVotes: %v", err)
 	}
 	// Replace again with a different value -> old votes gone.

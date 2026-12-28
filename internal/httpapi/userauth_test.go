@@ -149,3 +149,37 @@ func TestPerPollPasscode(t *testing.T) {
 		t.Fatalf("join correct passcode = %d, want 200", code)
 	}
 }
+
+// With guests turned off, signing in with Jellyfin is the way in.
+func TestGuestsOffPollAdmitsSignedInUsers(t *testing.T) {
+	jf := newJellyfinMock(t, jellyMockUser{id: "u1", name: "alice", pw: "pw"}, jellyMockUser{id: "u2", name: "bob", pw: "pw"})
+	ts := newAuthServer(t, config.Config{EnableUserLogin: true}, jf.URL)
+	host, bob := newClient(t), newClient(t)
+	login := func(c *http.Client, name string) {
+		t.Helper()
+		if code := do(t, c, http.MethodPost, ts.URL+"/api/user/login", map[string]string{"username": name, "password": "pw"}, nil); code != http.StatusOK {
+			t.Fatalf("login %s = %d", name, code)
+		}
+	}
+
+	login(host, "alice")
+	var created pollView
+	if code := do(t, host, http.MethodPost, ts.URL+"/api/polls", map[string]any{
+		"title": "Members", "library_scope": "movie", "voting_method": "approval", "allow_guests": false,
+	}, &created); code != http.StatusCreated {
+		t.Fatalf("create = %d", code)
+	}
+	joinURL := ts.URL + "/api/polls/" + created.Code + "/join"
+
+	if code := do(t, bob, http.MethodPost, joinURL, map[string]string{"display_name": "Bob"}, nil); code != http.StatusUnauthorized {
+		t.Fatalf("join before sign-in = %d, want 401", code)
+	}
+	login(bob, "bob")
+	var joined pollView
+	if code := do(t, bob, http.MethodPost, joinURL, map[string]string{"display_name": ""}, &joined); code != http.StatusOK {
+		t.Fatalf("join after sign-in = %d, want 200", code)
+	}
+	if joined.Me == nil || joined.Me.DisplayName != "bob" || joined.Me.IsHost {
+		t.Fatalf("me = %+v, want non-host named bob", joined.Me)
+	}
+}
