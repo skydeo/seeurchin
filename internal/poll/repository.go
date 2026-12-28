@@ -31,6 +31,9 @@ type Repository interface {
 	// empty winnerID closes it with no winner. Reports false if the poll wasn't
 	// in round 1, like CompareAndSetStatus.
 	CloseRound1(ctx context.Context, id, winnerID string) (bool, error)
+	// CloseOpenPollsBefore closes every open poll created before cutoff, leaving
+	// nominations and votes as they stand, and returns the closed polls' IDs.
+	CloseOpenPollsBefore(ctx context.Context, cutoff time.Time) ([]string, error)
 	// SetPollWinnerIfUnset freezes a winner only if none is frozen yet,
 	// reporting whether it did — so two concurrent tie-breaks can't both win.
 	SetPollWinnerIfUnset(ctx context.Context, id, nominationID string) (bool, error)

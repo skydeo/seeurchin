@@ -49,6 +49,10 @@ type Config struct {
 	// (cascading to their participants/nominations/votes). 0 (the default) keeps
 	// poll history forever.
 	PollRetentionDays int
+
+	// MaxPollDays caps how long a poll may stay open, counted from creation:
+	// timers can't run past it, and polls still open then are closed. 0 = no cap.
+	MaxPollDays int
 }
 
 // AdminEnabled reports whether the admin dashboard is configured. It requires
@@ -102,6 +106,7 @@ func FromEnv() (Config, error) {
 		AdminUsers:               envList("SEEURCHIN_ADMIN_USERS"),
 		AdminAllowJellyfinAdmins: envBool("SEEURCHIN_ADMIN_JELLYFIN_ADMINS", false),
 		PollRetentionDays:        envInt("SEEURCHIN_POLL_RETENTION_DAYS", 0),
+		MaxPollDays:              max(0, envInt("SEEURCHIN_MAX_POLL_DAYS", 7)),
 		Jellyfin: JellyfinConfig{
 			URL:    strings.TrimRight(os.Getenv("JELLYFIN_URL"), "/"),
 			APIKey: os.Getenv("JELLYFIN_API_KEY"),

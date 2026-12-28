@@ -196,6 +196,7 @@ All configuration is via environment variables.
 | `SEEURCHIN_ENABLE_USER_LOGIN` | no | `false` | Require a **Jellyfin login** to create a poll and to request a winning write-in (the actions that can trigger NAS downloads). Joining/voting stay open via the share link. When off (default), those actions are unauthenticated. |
 | `SEEURCHIN_ADMIN_USERS` | no | — | Comma-separated Jellyfin usernames (case-insensitive) allowed into the admin dashboard at `/admin`. Requires `SEEURCHIN_ENABLE_USER_LOGIN=true`. |
 | `SEEURCHIN_ADMIN_JELLYFIN_ADMINS` | no | `false` | Also grant admin access to any account flagged as a Jellyfin administrator. Requires `SEEURCHIN_ENABLE_USER_LOGIN=true`. |
+| `SEEURCHIN_MAX_POLL_DAYS` | no | `7` | Longest a poll may stay open, counted from creation. Timers can't be set past it, and polls still open then are closed as they stand (votes count, but nothing is auto-requested). `0` = no limit. |
 | `SEEURCHIN_POLL_RETENTION_DAYS` | no | `0` | Auto-delete polls this many days after they close (cascading to their participants/nominations/votes). `0` (default) keeps history forever. |
 | `SEERR_URL` | no | — | Seerr/Overseerr/Jellyseerr base URL, e.g. `http://seerr:5055`. Set with `SEERR_API_KEY` to enable write-in nominations + winner auto-request. |
 | `SEERR_API_KEY` | no | — | Seerr API key (Settings → General → API Key). Use a dedicated account whose default profile is what you want requested; grant it auto-approve to have winners download without manual approval. |

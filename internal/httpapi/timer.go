@@ -11,7 +11,9 @@ import (
 
 // RunTimerSweeper advances polls whose round timers have expired, broadcasting
 // each change so connected clients refetch, and firing winner auto-requests for
-// any that close. It runs until ctx is cancelled and must be started once per
+// any that close. It then closes polls past the maximum age; those never
+// auto-request a winner, so an abandoned poll can't start a download. Timers go
+// first so a poll due for both ends normally. It runs until ctx is cancelled and must be started once per
 // process (the in-memory Hub isn't multi-instance safe).
 func (s *Server) RunTimerSweeper(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
@@ -30,6 +32,16 @@ func (s *Server) RunTimerSweeper(ctx context.Context, interval time.Duration) {
 				if p.Status == poll.StatusClosed {
 					s.autoRequestWinners(ctx, p)
 				}
+			}
+			expired, err := s.svc.CloseExpired(ctx, now)
+			if err != nil {
+				log.Printf("close expired polls: %v", err)
+			}
+			if len(expired) > 0 {
+				log.Printf("closed %d poll(s) past the %d-day limit", len(expired), s.cfg.MaxPollDays)
+			}
+			for _, id := range expired {
+				s.broadcast(id, "status")
 			}
 		}
 	}

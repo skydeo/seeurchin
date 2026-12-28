@@ -55,6 +55,7 @@
 	let quickR2 = $state(120);
 	let schedR1 = $state(''); // datetime-local strings
 	let schedR2 = $state('');
+	let maxPollDays = $state(0); // server's limit on how long a poll stays open; 0 = none
 	// The sheet is a shallow-routing entry: opening pushes history state, so
 	// browser back / swipe-back closes it instead of leaving the page.
 	const optionsOpen = $derived(!!page.state.options);
@@ -92,6 +93,7 @@
 			seerrEnabled = features.seerr;
 			adminEnabled = features.admin;
 			userLoginEnabled = features.user_login;
+			maxPollDays = features.max_poll_days;
 		} catch {
 			seerrEnabled = false;
 		}
@@ -243,10 +245,15 @@
 		[120, '2 min'],
 		[300, '5 min']
 	];
-	// "now" in the local-wall-clock format datetime-local expects, as a min bound.
-	const minDateTime = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
-		.toISOString()
-		.slice(0, 16);
+	// The local-wall-clock format datetime-local expects. Bounds run from now to
+	// the server's poll limit.
+	const localDateTime = (d: Date) =>
+		new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+	const pageLoaded = Date.now();
+	const minDateTime = localDateTime(new Date(pageLoaded));
+	const maxDateTime = $derived(
+		maxPollDays > 0 ? localDateTime(new Date(pageLoaded + maxPollDays * 86400000)) : undefined
+	);
 
 	// Self-vote maps to the method config's max_self_votes (-1 unlimited,
 	// 0 none). A legacy allow_self_vote=false still reads as "off".
@@ -601,6 +608,9 @@
 						{:else}
 							People take part on their own time. Leave a round blank to close it yourself.
 						{/if}
+						{#if maxPollDays > 0 && deadlineMode !== 'quick'}
+							Polls close on their own after {maxPollDays} {maxPollDays === 1 ? 'day' : 'days'}.
+						{/if}
 					</p>
 					{#if deadlineMode === 'quick'}
 						<div class="space-y-3 px-1">
@@ -627,12 +637,12 @@
 						<div class="grid gap-3 px-1 sm:grid-cols-2">
 							<label class="block">
 								<span class="mb-1.5 block text-sm font-bold text-ink">Nominations close</span>
-								<input type="datetime-local" min={minDateTime} bind:value={schedR1} class="input" />
+								<input type="datetime-local" min={minDateTime} max={maxDateTime} bind:value={schedR1} class="input" />
 							</label>
 							{#if !isRandom}
 								<label class="block">
 									<span class="mb-1.5 block text-sm font-bold text-ink">Voting closes</span>
-									<input type="datetime-local" min={minDateTime} bind:value={schedR2} class="input" />
+									<input type="datetime-local" min={minDateTime} max={maxDateTime} bind:value={schedR2} class="input" />
 								</label>
 							{/if}
 						</div>

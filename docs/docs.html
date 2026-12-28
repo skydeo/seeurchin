@@ -142,6 +142,7 @@ docker compose up --build</code></pre>
               <tr><td><code>SEEURCHIN_ENABLE_USER_LOGIN</code></td><td>no</td><td><code>false</code></td><td>Require a Jellyfin login to create a poll and request a write-in. Joining/voting stay open via the share link.</td></tr>
               <tr><td><code>SEEURCHIN_ADMIN_USERS</code></td><td>no</td><td>—</td><td>Comma-separated Jellyfin usernames allowed into <code>/admin</code>. Requires user login.</td></tr>
               <tr><td><code>SEEURCHIN_ADMIN_JELLYFIN_ADMINS</code></td><td>no</td><td><code>false</code></td><td>Also grant admin access to any Jellyfin administrator. Requires user login.</td></tr>
+              <tr><td><code>SEEURCHIN_MAX_POLL_DAYS</code></td><td>no</td><td><code>7</code></td><td>Longest a poll may stay open, counted from creation. Polls still open then are closed. <code>0</code> means no limit.</td></tr>
               <tr><td><code>SEEURCHIN_POLL_RETENTION_DAYS</code></td><td>no</td><td><code>0</code></td><td>Auto-delete polls this many days after they close. <code>0</code> keeps history forever.</td></tr>
               <tr><td><code>SEERR_URL</code></td><td>no</td><td>—</td><td>Seerr/Overseerr/Jellyseerr base URL. Set with <code>SEERR_API_KEY</code> to enable write-ins + winner auto-request.</td></tr>
               <tr><td><code>SEERR_API_KEY</code></td><td>no</td><td>—</td><td>Seerr API key. Use a dedicated account; grant auto-approve to have winners download without manual approval.</td></tr>
